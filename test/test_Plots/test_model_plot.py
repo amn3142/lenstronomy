@@ -394,6 +394,28 @@ class TestOutputPlots(object):
         for i, bg in enumerate(bg_list):
             npt.assert_almost_equal(lensPlot.background_list[i], bg, decimal=1)
 
+        # regression test: subtract_from_data_plot's "subtract everything" panel must
+        # include the fitted per-band background (kwargs_special['bkg_amp']), which
+        # ImageModel.image() does not apply on its own -- otherwise the panel is
+        # offset by the unsubtracted background instead of showing a clean residual.
+        # The correctly background-included residual should match the band's own
+        # (already-validated) model_band_list residual, computed via the joint linear
+        # solve rather than a fresh ImageModel.image() render.
+        for i, bg in enumerate(bg_list):
+            f, ax = plt.subplots(1, 1)
+            lensPlot.subtract_from_data_plot(
+                ax=ax,
+                band_index=i,
+                subtract_point_source=True,
+                subtract_source=True,
+                subtract_lens_light=True,
+            )
+            plotted_log_residual = ax.images[-1].get_array().data
+            plt.close(f)
+            model_band = lensPlot._band_plot_list[i]
+            expected_log_residual = np.log10(model_band._data - model_band._model)
+            npt.assert_allclose(plotted_log_residual, expected_log_residual, atol=1e-3)
+
     def test_reconstruction_all_bands(self):
         multi_band_list = [
             [self.kwargs_data, self.kwargs_psf, self.kwargs_numerics],

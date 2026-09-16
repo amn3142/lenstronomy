@@ -1546,6 +1546,13 @@ class ModelBandPlot(ModelBand):
             lens_light_add=subtract_lens_light,
             point_source_add=subtract_point_source,
         )
+        # ImageModel.image() does not itself apply a 'joint-linear-vary-bg' band's
+        # fitted background (kwargs_special['bkg_amp'] is only used elsewhere for
+        # pixel-grid astrometric shifts) -- add it back in here so panels that
+        # subtract off every model component actually leave a clean residual instead
+        # of an offset by the unsubtracted background level.
+        if self._kwargs_special_partial is not None:
+            model = model + self._kwargs_special_partial.get("bkg_amp", 0)
         kwargs_matshow.setdefault("cmap", "cubehelix")
         kwargs_matshow.setdefault("vmin", self._vmin_default)
         kwargs_matshow.setdefault("vmax", self._vmax_default)
