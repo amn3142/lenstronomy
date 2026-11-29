@@ -434,6 +434,56 @@ def test_kernel_moffat():
     npt.assert_almost_equal(np.sum(kernel), 1, decimal=3)
 
 
+def _moffat_core_halo_reference(num_pix, delta_pix, fc, ratio, bc, s, bh, e1, e2):
+    # independent implementation on an np.indices grid (rows = y, columns = x)
+    y, x = (np.indices((num_pix, num_pix)) - (num_pix - 1) / 2) * delta_pix
+    phi, c = np.arctan2(e2, e1) / 2, min(np.hypot(e1, e2), 0.99)
+    q = (1 - c) / (1 + c)
+    xr, yr = np.cos(phi) * x + np.sin(phi) * y, -np.sin(phi) * x + np.cos(phi) * y
+
+    def moffat(f, beta, r2):
+        alpha = f / (2 * np.sqrt(2 ** (1 / beta) - 1))
+        a = (1 + r2 / alpha**2) ** (-beta)
+        return a / a.sum()
+
+    return s * moffat(fc, bc, x**2 + y**2) + (1 - s) * moffat(
+        fc * ratio, bh, xr**2 * q + yr**2 / q
+    )
+
+
+def test_moffat_core_halo_kernel():
+    num_pix, delta_pix = 63, 0.1 / 9
+    kw = dict(
+        fwhm_core=0.05,
+        fwhm_ratio=9.0,
+        beta_core=2.5,
+        core_frac=0.25,
+        beta_halo=1.2,
+        e1_halo=0.1,
+        e2_halo=-0.05,
+    )
+    kernel = kernel_util.moffat_core_halo_kernel(num_pix, delta_pix, **kw)
+    assert kernel.shape == (num_pix, num_pix)
+    npt.assert_almost_equal(np.sum(kernel), 1, decimal=10)
+    ref = _moffat_core_halo_reference(num_pix, delta_pix, *kw.values())
+    npt.assert_allclose(kernel, ref, rtol=1e-10, atol=1e-15)
+
+    # core only, circular: the profile falls to half its peak at r = fwhm_core / 2
+    fwhm = 0.3
+    kernel = kernel_util.moffat_core_halo_kernel(
+        101, 0.01, fwhm, 5.0, 3.0, 1.0, 1.0, 0.0, 0.0
+    )
+    centre = kernel[50, 50]
+    npt.assert_almost_equal(kernel[50, 50 + 15] / centre, 0.5, decimal=10)
+    npt.assert_almost_equal(kernel[50 + 15, 50] / centre, 0.5, decimal=10)
+
+    # centre offset moves the peak by whole pixels
+    kernel = kernel_util.moffat_core_halo_kernel(
+        21, 0.1, 0.1, 5.0, 3.0, 0.5, 1.5, 0.0, 0.0, center_x=0.2, center_y=-0.1
+    )
+    assert np.unravel_index(np.argmax(kernel), kernel.shape) == (9, 12)
+
+
 class TestRaise(unittest.TestCase):
     def test_raise(self):
         with self.assertRaises(ValueError):

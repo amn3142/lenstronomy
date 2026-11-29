@@ -1,6 +1,11 @@
 import lenstronomy.Util.kernel_util as kernel_util
 
-__all__ = ["AnalyticPSFModel", "AO_PSF_MODEL"]
+__all__ = [
+    "AnalyticPSFModel",
+    "AO_PSF_MODEL",
+    "MOFFAT_CORE_HALO_PSF_MODEL_K",
+    "MOFFAT_CORE_HALO_PSF_MODEL_H",
+]
 
 
 class AnalyticPSFModel(object):
@@ -59,6 +64,72 @@ AO_PSF_MODEL = AnalyticPSFModel(
         "fwhm_core": 0.3,
         "fwhm_halo": 3.0,
         "strehl": 1.0,
+        "e1_halo": 0.6,
+        "e2_halo": 0.6,
+    },
+)
+
+
+# Moffat core + elliptical Moffat halo (kernel_util.moffat_core_halo_kernel).
+# Default bounds for Keck/OSIRIS 0.1" spaxels with Keck AO, in arcsec where dimensional.
+# They come from profiles of fits of this model to the true simulated PSFs: each range is
+# where the fit residual is at most 2x its minimum, widened by one grid step, or the grid
+# edge where every value passed. The K and H sets differ only in the core FWHM and the
+# core light fraction. Override per fit with kwargs_lower/kwargs_upper.
+_MOFFAT_CORE_HALO_PARAMS = [
+    "fwhm_core",
+    "fwhm_ratio",
+    "beta_core",
+    "core_frac",
+    "beta_halo",
+    "e1_halo",
+    "e2_halo",
+]
+
+# K band (Kp), from the measured J0818 OSIRIS PSF
+MOFFAT_CORE_HALO_PSF_MODEL_K = AnalyticPSFModel(
+    function=kernel_util.moffat_core_halo_kernel,
+    param_names=_MOFFAT_CORE_HALO_PARAMS,
+    lower_limit_default={
+        "fwhm_core": 0.045,
+        "fwhm_ratio": 0.2,
+        "beta_core": 0.6,
+        "core_frac": 0.0,
+        "beta_halo": 0.25,
+        "e1_halo": -0.6,
+        "e2_halo": -0.6,
+    },
+    upper_limit_default={
+        "fwhm_core": 0.10,
+        "fwhm_ratio": 20.0,
+        "beta_core": 12.0,
+        "core_frac": 0.98,
+        "beta_halo": 3.0,
+        "e1_halo": 0.6,
+        "e2_halo": 0.6,
+    },
+)
+
+# H band ([OIII] at 1.632 um), from the J0818 Kp PSF shrunk by lambda_H / lambda_K and
+# blended with a 0.5" seeing halo to a Strehl ratio of 0.10
+MOFFAT_CORE_HALO_PSF_MODEL_H = AnalyticPSFModel(
+    function=kernel_util.moffat_core_halo_kernel,
+    param_names=_MOFFAT_CORE_HALO_PARAMS,
+    lower_limit_default={
+        "fwhm_core": 0.030,
+        "fwhm_ratio": 0.25,
+        "beta_core": 0.6,
+        "core_frac": 0.0,
+        "beta_halo": 0.25,
+        "e1_halo": -0.6,
+        "e2_halo": -0.6,
+    },
+    upper_limit_default={
+        "fwhm_core": 0.070,
+        "fwhm_ratio": 20.0,
+        "beta_core": 12.0,
+        "core_frac": 0.80,
+        "beta_halo": 3.0,
         "e1_halo": 0.6,
         "e2_halo": 0.6,
     },

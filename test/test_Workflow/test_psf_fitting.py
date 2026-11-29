@@ -15,7 +15,10 @@ from lenstronomy.LightModel.light_model import LightModel
 from lenstronomy.Workflow.psf_fitting import PsfFitting
 from lenstronomy.Data.imaging_data import ImageData
 from lenstronomy.Data.psf import PSF
-from lenstronomy.Data.psf_analytic_model import AO_PSF_MODEL
+from lenstronomy.Data.psf_analytic_model import (
+    AO_PSF_MODEL,
+    MOFFAT_CORE_HALO_PSF_MODEL_H,
+)
 from lenstronomy.ImSim.MultiBand.single_band_multi_model import SingleBandMultiModel
 import lenstronomy.Util.image_util as image_util
 
@@ -661,3 +664,102 @@ class TestAnalyticPSFFitting(object):
 
 if __name__ == "__main__":
     pytest.main()
+
+
+class TestMoffatCoreHaloPSFFitting(object):
+    """The Moffat core + halo model through the same ANALYTIC branch of
+    PsfFitting.update_psf. Its parameters are partly degenerate (core and halo can
+    trade light), so the test checks the fitted kernel and the fit quality rather than
+    each parameter."""
+
+    def setup_method(self):
+        np.random.seed(42)
+        self.psf_model = MOFFAT_CORE_HALO_PSF_MODEL_H
+        self.true_kwargs = {
+            "fwhm_core": 0.05,
+            "fwhm_ratio": 9.0,
+            "beta_core": 2.5,
+            "core_frac": 0.25,
+            "beta_halo": 1.3,
+            "e1_halo": 0.03,
+            "e2_halo": -0.02,
+        }
+        num_pix, delta_pix, exp_time, sigma_bkg = 41, 0.02, 20000, 0.0005
+        self.num_pix, self.delta_pix = num_pix, delta_pix
+        kwargs_data = sim_util.data_configure_simple(
+            num_pix, delta_pix, exp_time, sigma_bkg
+        )
+        true_psf = PSF(
+            psf_type="ANALYTIC",
+            psf_model=self.psf_model,
+            kernel_num_pix=num_pix,
+            pixel_size=delta_pix,
+            kwargs_psf_analytic_init=self.true_kwargs,
+        )
+        self.true_kernel = true_psf.kernel_point_source
+        point_source_class = PointSource(
+            point_source_type_list=["UNLENSED"], fixed_magnification_list=[False]
+        )
+        self.kwargs_ps = [{"ra_image": [0.0], "dec_image": [0.0], "point_amp": [1.0]}]
+        kwargs_numerics = {"supersampling_factor": 1}
+        model = ImageModel(
+            ImageData(**kwargs_data),
+            true_psf,
+            point_source_class=point_source_class,
+            kwargs_numerics=kwargs_numerics,
+        ).image(kwargs_ps=self.kwargs_ps)
+        kwargs_data["image_data"] = (
+            model
+            + image_util.add_poisson(model, exp_time)
+            + image_util.add_background(model, sigma_bkg)
+        )
+        start = {
+            name: 0.5
+            * (
+                self.psf_model.lower_limit_default[name]
+                + self.psf_model.upper_limit_default[name]
+            )
+            for name in self.psf_model.param_names
+        }
+        self.kwargs_psf_start = {
+            "psf_type": "ANALYTIC",
+            "psf_model": self.psf_model,
+            "kernel_num_pix": num_pix,
+            "kwargs_psf_analytic_init": start,
+        }
+        image_model = SingleBandMultiModel(
+            [[kwargs_data, self.kwargs_psf_start, kwargs_numerics]],
+            {
+                "point_source_model_list": ["UNLENSED"],
+                "fixed_magnification_list": [False],
+            },
+            band_index=0,
+        )
+        self.psf_fitting = PsfFitting(image_model_class=image_model)
+
+    def test_update_psf_moffat_core_halo(self):
+        kwargs_psf_new, logL_after, _ = self.psf_fitting.update_psf(
+            self.kwargs_psf_start,
+            {"kwargs_ps": self.kwargs_ps},
+            kwargs_psf_optimizer={"verbose": False},
+        )
+        assert kwargs_psf_new["psf_model"] is self.psf_model
+        fitted = kwargs_psf_new["kwargs_psf_analytic_init"]
+        for name in self.psf_model.param_names:
+            assert (
+                self.psf_model.lower_limit_default[name]
+                <= fitted[name]
+                <= self.psf_model.upper_limit_default[name]
+            )
+        kernel = PSF(
+            psf_type="ANALYTIC",
+            psf_model=self.psf_model,
+            kernel_num_pix=self.num_pix,
+            pixel_size=self.delta_pix,
+            kwargs_psf_analytic_init=fitted,
+        ).kernel_point_source
+        # reduced chi2 consistent with the noise (0.98 at this seed)
+        assert -2 * logL_after / self.num_pix**2 < 1.1
+        # fitted kernel within 5% of the true peak everywhere (3.6% at this seed: a
+        # single Powell start lands on an equally good, partly degenerate solution)
+        assert np.max(np.abs(kernel - self.true_kernel)) < 0.05 * self.true_kernel.max()

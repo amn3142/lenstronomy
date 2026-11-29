@@ -5,7 +5,12 @@ import unittest
 import warnings
 
 from lenstronomy.Data.psf import PSF
-from lenstronomy.Data.psf_analytic_model import AnalyticPSFModel, AO_PSF_MODEL
+from lenstronomy.Data.psf_analytic_model import (
+    AnalyticPSFModel,
+    AO_PSF_MODEL,
+    MOFFAT_CORE_HALO_PSF_MODEL_K,
+    MOFFAT_CORE_HALO_PSF_MODEL_H,
+)
 import lenstronomy.Util.kernel_util as kernel_util
 import lenstronomy.Util.image_util as image_util
 
@@ -432,6 +437,41 @@ class TestAnalyticPSF(object):
         # peak should be at the center (point source is centered by default)
         center_index = 20 * 41 + 20
         assert np.argmax(kernel) == center_index
+
+
+@pytest.mark.parametrize(
+    "psf_model", [MOFFAT_CORE_HALO_PSF_MODEL_K, MOFFAT_CORE_HALO_PSF_MODEL_H]
+)
+def test_moffat_core_halo_psf_model(psf_model):
+    kwargs_init = {
+        name: 0.5
+        * (psf_model.lower_limit_default[name] + psf_model.upper_limit_default[name])
+        for name in psf_model.param_names
+    }
+    assert psf_model.param_names == [
+        "fwhm_core",
+        "fwhm_ratio",
+        "beta_core",
+        "core_frac",
+        "beta_halo",
+        "e1_halo",
+        "e2_halo",
+    ]
+    for name in psf_model.param_names:
+        assert (
+            psf_model.lower_limit_default[name] < psf_model.upper_limit_default[name]
+        )
+    psf = PSF(
+        psf_type="ANALYTIC",
+        psf_model=psf_model,
+        kernel_num_pix=189,
+        pixel_size=0.1 / 9,
+        kwargs_psf_analytic_init=kwargs_init,
+    )
+    kernel = psf.kernel_point_source
+    assert kernel.shape == (189, 189)
+    npt.assert_almost_equal(np.sum(kernel), 1, decimal=6)
+    assert np.argmax(kernel) == 94 * 189 + 94
 
 
 class TestAnalyticPSFRaise(unittest.TestCase):

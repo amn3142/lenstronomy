@@ -390,6 +390,66 @@ def ao_psf_kernel(
 
 
 @export
+def moffat_core_halo_kernel(
+    num_pix,
+    delta_pix,
+    fwhm_core,
+    fwhm_ratio,
+    beta_core,
+    core_frac,
+    beta_halo,
+    e1_halo,
+    e2_halo,
+    center_x=0.0,
+    center_y=0.0,
+):
+    """Adaptive-optics PSF kernel: a circular Moffat core plus an elliptical Moffat
+    halo, each normalised to unit sum on the kernel grid and mixed by the core light
+    fraction.
+
+    I(r) = core_frac * M(r; fwhm_core, beta_core)
+         + (1 - core_frac) * M(r_q; fwhm_ratio * fwhm_core, beta_halo),
+
+    with M(r; F, beta) = (1 + r^2 / alpha^2)^(-beta), alpha = F / (2 sqrt(2^(1/beta) - 1)),
+    and r_q^2 = q x'^2 + y'^2 / q in the frame rotated to the halo's position angle
+    (lenstronomy's e1/e2 convention, see param_util.ellipticity2phi_q; the
+    ellipticity modulus is capped at 0.99). core_frac is the fraction of the kernel's
+    light in the core component, not the Strehl ratio.
+
+    :param num_pix: number of pixels (odd)
+    :param delta_pix: pixel scale of the kernel
+    :param fwhm_core: full width at half maximum of the core
+    :param fwhm_ratio: halo FWHM / core FWHM
+    :param beta_core: Moffat power-law index of the core
+    :param core_frac: fraction of the light in the core, in [0, 1]
+    :param beta_halo: Moffat power-law index of the halo
+    :param e1_halo: ellipticity component of the halo
+    :param e2_halo: ellipticity component of the halo
+    :param center_x: x-offset of the kernel centre
+    :param center_y: y-offset of the kernel centre
+    :return: 2d kernel, normalized to unit sum
+    """
+    x_grid, y_grid = util.make_grid(num_pix, delta_pix)
+    x = x_grid - center_x
+    y = y_grid - center_y
+    phi = np.arctan2(e2_halo, e1_halo) / 2
+    c = min(np.hypot(e1_halo, e2_halo), 0.99)
+    q = (1 - c) / (1 + c)
+    xr = np.cos(phi) * x + np.sin(phi) * y
+    yr = -np.sin(phi) * x + np.cos(phi) * y
+
+    def _moffat(fwhm, beta, r2):
+        alpha = fwhm / (2 * np.sqrt(2 ** (1.0 / beta) - 1))
+        a = (1 + r2 / alpha**2) ** (-beta)
+        return a / np.sum(a)
+
+    core = _moffat(fwhm_core, beta_core, x**2 + y**2)
+    halo = _moffat(fwhm_core * fwhm_ratio, beta_halo, xr**2 * q + yr**2 / q)
+    kernel = core_frac * core + (1 - core_frac) * halo
+    return util.array2image(kernel)
+
+
+@export
 def kernel_moffat_grid(x, y, fwhm, moffat_beta):
     """Moffat kernel.
 
