@@ -13,7 +13,6 @@ from lenstronomy.LightModel.light_model import LightModel
 from lenstronomy.Workflow.fitting_sequence import FittingSequence
 from lenstronomy.Data.imaging_data import ImageData
 from lenstronomy.Data.psf import PSF
-from lenstronomy.Data.psf_analytic_model import AO_PSF_MODEL
 import lenstronomy.Util.image_util as image_util
 
 
@@ -924,7 +923,7 @@ class TestFittingSequenceAnalyticPsfIteration(object):
 
         true_psf = PSF(
             psf_type="ANALYTIC",
-            psf_model=AO_PSF_MODEL,
+            psf_model="AO_GAUSSIAN_CORE_HALO",
             kernel_num_pix=num_pix,
             pixel_size=delta_pix,
             kwargs_psf_analytic_init=self.true_kwargs_psf_analytic,
@@ -951,7 +950,7 @@ class TestFittingSequenceAnalyticPsfIteration(object):
 
         kwargs_psf_analytic = {
             "psf_type": "ANALYTIC",
-            "psf_model": AO_PSF_MODEL,
+            "psf_model": "AO_GAUSSIAN_CORE_HALO",
             "kernel_num_pix": num_pix,
             "kwargs_psf_analytic_init": {
                 "fwhm_core": 0.08,

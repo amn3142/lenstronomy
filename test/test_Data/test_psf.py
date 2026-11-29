@@ -7,9 +7,8 @@ import warnings
 from lenstronomy.Data.psf import PSF
 from lenstronomy.Data.psf_analytic_model import (
     AnalyticPSFModel,
-    AO_PSF_MODEL,
-    MOFFAT_CORE_HALO_PSF_MODEL_K,
-    MOFFAT_CORE_HALO_PSF_MODEL_H,
+    MoffatCoreHalo,
+    create_psf_model,
 )
 import lenstronomy.Util.kernel_util as kernel_util
 import lenstronomy.Util.image_util as image_util
@@ -426,7 +425,7 @@ class TestAnalyticPSF(object):
         }
         psf = PSF(
             psf_type="ANALYTIC",
-            psf_model=AO_PSF_MODEL,
+            psf_model="AO_GAUSSIAN_CORE_HALO",
             kernel_num_pix=41,
             pixel_size=0.03,
             kwargs_psf_analytic_init=kwargs_psf_analytic_init,
@@ -439,39 +438,72 @@ class TestAnalyticPSF(object):
         assert np.argmax(kernel) == center_index
 
 
-@pytest.mark.parametrize(
-    "psf_model", [MOFFAT_CORE_HALO_PSF_MODEL_K, MOFFAT_CORE_HALO_PSF_MODEL_H]
-)
+MOFFAT_KWARGS = {
+    "fwhm_core": 0.05,
+    "fwhm_ratio": 10.0,
+    "beta_core": 2.0,
+    "core_frac": 0.25,
+    "beta_halo": 1.3,
+    "e1_halo": 0.02,
+    "e2_halo": 0.03,
+}
+
+
+@pytest.mark.parametrize("psf_model", ["MOFFAT_CORE_HALO", MoffatCoreHalo()])
 def test_moffat_core_halo_psf_model(psf_model):
-    kwargs_init = {
-        name: 0.5
-        * (psf_model.lower_limit_default[name] + psf_model.upper_limit_default[name])
-        for name in psf_model.param_names
-    }
-    assert psf_model.param_names == [
-        "fwhm_core",
-        "fwhm_ratio",
-        "beta_core",
-        "core_frac",
-        "beta_halo",
-        "e1_halo",
-        "e2_halo",
-    ]
-    for name in psf_model.param_names:
-        assert (
-            psf_model.lower_limit_default[name] < psf_model.upper_limit_default[name]
-        )
+    model = create_psf_model(psf_model)
+    assert model.param_names == list(MOFFAT_KWARGS)
+    for name in model.param_names:
+        assert model.lower_limit_default[name] < model.upper_limit_default[name]
+    assert model.constraints == [("beta_halo", "beta_core")]
     psf = PSF(
         psf_type="ANALYTIC",
         psf_model=psf_model,
         kernel_num_pix=189,
         pixel_size=0.1 / 9,
-        kwargs_psf_analytic_init=kwargs_init,
+        kwargs_psf_analytic_init=MOFFAT_KWARGS,
     )
     kernel = psf.kernel_point_source
     assert kernel.shape == (189, 189)
     npt.assert_almost_equal(np.sum(kernel), 1, decimal=6)
     assert np.argmax(kernel) == 94 * 189 + 94
+    npt.assert_allclose(
+        kernel,
+        kernel_util.moffat_core_halo_kernel(189, 0.1 / 9, **MOFFAT_KWARGS),
+        rtol=1e-10,
+    )
+
+
+def test_analytic_psf_model_constraints():
+    model = create_psf_model("MOFFAT_CORE_HALO")
+    assert model.constraint_violation(MOFFAT_KWARGS) == 0
+    model.check_kwargs(MOFFAT_KWARGS)
+    bad = dict(MOFFAT_KWARGS, beta_halo=2.5)
+    npt.assert_almost_equal(model.constraint_violation(bad), 0.5)
+    with pytest.raises(ValueError):
+        model.check_kwargs(bad)
+    with pytest.raises(ValueError):
+        model.check_kwargs({"fwhm_core": 0.05})
+    with pytest.raises(ValueError):
+        create_psf_model("NOT_A_MODEL")
+    with pytest.raises(ValueError):
+        create_psf_model(3)
+    with pytest.raises(ValueError):
+        AnalyticPSFModel(
+            function=kernel_util.kernel_gaussian,
+            param_names=["fwhm"],
+            lower_limit_default={"fwhm": 0.01},
+            upper_limit_default={"fwhm": 1.0},
+            constraints=[("fwhm", "unknown")],
+        )
+    with pytest.raises(ValueError):  # missing parameter in the start
+        PSF(
+            psf_type="ANALYTIC",
+            psf_model="MOFFAT_CORE_HALO",
+            kernel_num_pix=21,
+            pixel_size=0.1,
+            kwargs_psf_analytic_init={"fwhm_core": 0.05},
+        )
 
 
 class TestAnalyticPSFRaise(unittest.TestCase):

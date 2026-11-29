@@ -1,4 +1,5 @@
 from lenstronomy.Data.psf import PSF
+from lenstronomy.Data.psf_analytic_model import create_psf_model
 import lenstronomy.Util.util as util
 import lenstronomy.Util.image_util as image_util
 import lenstronomy.Util.kernel_util as kernel_util
@@ -538,15 +539,20 @@ class PsfFitting(object):
             likelihood noisy/non-smooth enough in that parameter to mislead a gradient
             estimate into a bound. 'Nelder-Mead' is another derivative-free option.
         :param kwargs_lower: dict, optional per-name override of
-            psf_model.lower_limit_default
+            psf_model.lower_limit_default (the defaults are deliberately broad; pass
+            bounds derived for the data)
         :param kwargs_upper: dict, optional per-name override of
             psf_model.upper_limit_default
         :param verbose: bool, if True prints the optimizer's convergence message
         :param kwargs_minimize: additional keyword arguments passed through to
             scipy.optimize.minimize (e.g. options={'maxiter': 200})
+        Constraints declared by the model (psf_model.constraints, e.g.
+        beta_halo <= beta_core for MOFFAT_CORE_HALO) are enforced: a start that violates
+        them raises ValueError, and the objective adds 1e6 x the violation to -logL.
+
         :return: kwargs_psf_new, logL_after, error_map
         """
-        psf_model = kwargs_psf["psf_model"]
+        psf_model = create_psf_model(kwargs_psf["psf_model"])
         kernel_num_pix = kwargs_psf["kernel_num_pix"]
         param_names = list(psf_model.param_names)
         kwargs_lower = kwargs_lower or {}
@@ -577,13 +583,17 @@ class PsfFitting(object):
             logL, _ = self._image_model_class.likelihood_data_given_model(
                 **_kwargs_params
             )
-            return -logL
+            return -logL + 1e6 * psf_model.constraint_violation(kwargs_psf_analytic)
 
         kwargs_psf_analytic_init = kwargs_psf.get("kwargs_psf_analytic_init", {})
         init_pos = [
             kwargs_psf_analytic_init.get(name, (lo + hi) / 2.0)
             for name, lo, hi in zip(param_names, lower_limit, upper_limit)
         ]
+        psf_model.check_kwargs(dict(zip(param_names, init_pos)))
+        # a start on a bound (e.g. the previous round's result) can sit a rounding error
+        # outside it, which scipy warns about; clip it in
+        init_pos = list(np.clip(init_pos, lower_limit, upper_limit))
 
         result = minimize(
             _neg_logL,
@@ -601,7 +611,7 @@ class PsfFitting(object):
         kwargs_psf_analytic_best = dict(zip(param_names, result.x))
         kwargs_psf_new = {
             "psf_type": "ANALYTIC",
-            "psf_model": psf_model,
+            "psf_model": kwargs_psf["psf_model"],
             "kernel_num_pix": kernel_num_pix,
             "kwargs_psf_analytic_init": kwargs_psf_analytic_best,
         }

@@ -30,7 +30,7 @@ import lenstronomy.Util.image_util as image_util
 import lenstronomy.Util.simulation_util as sim_util
 from lenstronomy.Data.imaging_data import ImageData
 from lenstronomy.Data.psf import PSF
-from lenstronomy.Data.psf_analytic_model import MOFFAT_CORE_HALO_PSF_MODEL_H
+from lenstronomy.Data.psf_analytic_model import create_psf_model
 from lenstronomy.ImSim.MultiBand.single_band_multi_model import SingleBandMultiModel
 from lenstronomy.ImSim.image_model import ImageModel
 from lenstronomy.PointSource.point_source import PointSource
@@ -40,10 +40,19 @@ from lenstronomy.Workflow.psf_fitting import PsfFitting
 N_STARTS = int(sys.argv[1]) if len(sys.argv) > 1 else 8
 np.random.seed(1)
 
-PSF_MODEL = MOFFAT_CORE_HALO_PSF_MODEL_H  # H-band default bounds (K: ..._K)
-NAMES = PSF_MODEL.param_names
-LO = np.array([PSF_MODEL.lower_limit_default[n] for n in NAMES])
-HI = np.array([PSF_MODEL.upper_limit_default[n] for n in NAMES])
+PSF_MODEL = "MOFFAT_CORE_HALO"
+NAMES = create_psf_model(PSF_MODEL).param_names
+# Fit bounds. The model's defaults are deliberately broad; pass bounds derived for your
+# data. These are the H-band OSIRIS bounds from the simulations (see the MoffatCoreHalo
+# docstring in lenstronomy/Data/psf_analytic_model.py for the K set and how they were
+# derived).
+KWARGS_LOWER = {"fwhm_core": 0.03, "fwhm_ratio": 0.25, "beta_core": 0.6,
+                "core_frac": 0.0, "beta_halo": 0.25, "e1_halo": -0.6, "e2_halo": -0.6}
+KWARGS_UPPER = {"fwhm_core": 0.07, "fwhm_ratio": 20.0, "beta_core": 12.0,
+                "core_frac": 0.8, "beta_halo": 3.0, "e1_halo": 0.6, "e2_halo": 0.6}
+LO = np.array([KWARGS_LOWER[n] for n in NAMES])
+HI = np.array([KWARGS_UPPER[n] for n in NAMES])
+KWARGS_PSF_OPTIMIZER = {"kwargs_lower": KWARGS_LOWER, "kwargs_upper": KWARGS_UPPER}
 
 # --- 1. simulate ---------------------------------------------------------------------
 num_pix, delta_pix = 40, 0.1  # OSIRIS 0.1" spaxels
@@ -131,7 +140,7 @@ fit.fit_sequence(
     positions
     + N_ROUNDS
     * (
-        [["psf_iteration", {"num_iter": 1, "kwargs_psf_optimizer": {"verbose": True}}]]
+        [["psf_iteration", {"num_iter": 1, "kwargs_psf_optimizer": KWARGS_PSF_OPTIMIZER}]]
         + positions
     )
 )
@@ -145,6 +154,10 @@ print(f"FittingSequence (one PSF start per round): {time.time() - t0:.0f} s")
 # stopping in a local minimum; PsfFitting.update_psf fits the PSF with the point sources
 # held fixed, and a FittingSequence refits the point sources with the best PSF.
 starts = qmc.scale(qmc.LatinHypercube(d=len(NAMES), seed=0).random(N_STARTS), LO, HI)
+# the model requires beta_halo <= beta_core: swap the two betas where a start breaks it
+ic, ih = NAMES.index("beta_core"), NAMES.index("beta_halo")
+swap = starts[:, ih] > starts[:, ic]
+starts[swap, ic], starts[swap, ih] = starts[swap, ih].copy(), starts[swap, ic].copy()
 multi_band_list_multi = copy.deepcopy(multi_band_list)
 kwargs_ps_cur = [{"ra_image": ra0, "dec_image": dec0}]
 pos_bounds = kwargs_params["point_source_model"][1:]
@@ -172,7 +185,7 @@ for i in range(N_ROUNDS + 1):
     for x0 in np.vstack([[current[n] for n in NAMES], starts]):
         kw = dict(kwargs_psf_start, kwargs_psf_analytic_init=dict(zip(NAMES, x0)))
         kw_new, logL, _ = psf_fitting.update_psf(
-            kw, {"kwargs_ps": copy.deepcopy(kwargs_ps_cur)}, kwargs_psf_optimizer={}
+            kw, {"kwargs_ps": copy.deepcopy(kwargs_ps_cur)}, kwargs_psf_optimizer=dict(KWARGS_PSF_OPTIMIZER, verbose=False)
         )
         if best is None or logL > best[1]:
             best = (kw_new, logL)

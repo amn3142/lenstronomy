@@ -5,6 +5,7 @@ import lenstronomy.Util.util as util
 import warnings
 
 __all__ = ["PSF"]
+from lenstronomy.Data.psf_analytic_model import create_psf_model
 
 
 class PSF(object):
@@ -51,9 +52,9 @@ class PSF(object):
         :param kernel_point_source_init: memory of an initial point source kernel that gets passed through the psf
          iteration
         :param kernel_point_source_normalisation: boolean, if False, the pixel PSF will not be normalized automatically.
-        :param psf_model: instance of a lenstronomy.Data.psf_analytic_model.AnalyticPSFModel (or duck-typed
-         equivalent exposing .function(num_pix, delta_pix, **kwargs) and .param_names), only required for 'ANALYTIC'
-         model
+        :param psf_model: name of an analytic PSF model (a key of
+         lenstronomy.Data.psf_analytic_model.ANALYTIC_PSF_MODELS, e.g. 'MOFFAT_CORE_HALO') or an AnalyticPSFModel
+         instance, only required for 'ANALYTIC' model
         :param kernel_num_pix: int, odd, fixed pixel size of the rendered kernel, only required for 'ANALYTIC' model
         :param kwargs_psf_analytic_init: dict, name -> value for each name in psf_model.param_names, only required
          for 'ANALYTIC' model
@@ -119,8 +120,13 @@ class PSF(object):
                     "psf_model, kernel_num_pix, and kwargs_psf_analytic_init must all be "
                     "set for ANALYTIC psf type!"
                 )
-            self.psf_model = psf_model
-            self.analytic_param_names = list(psf_model.param_names)
+            self.psf_model = create_psf_model(psf_model)
+            self.analytic_param_names = list(self.psf_model.param_names)
+            missing = [
+                n for n in self.analytic_param_names if n not in kwargs_psf_analytic_init
+            ]
+            if missing:
+                raise ValueError("missing analytic PSF parameters: %s" % missing)
             self._kernel_num_pix = int(kernel_num_pix)
             self._kwargs_psf_analytic = dict(kwargs_psf_analytic_init)
             self._point_source_supersampling_factor = 0
@@ -165,7 +171,7 @@ class PSF(object):
                     kernel_num_pix, self._pixel_size, self._fwhm
                 )
             elif self.psf_type == "ANALYTIC":
-                kernel = self.psf_model.function(
+                kernel = self.psf_model.kernel(
                     self._kernel_num_pix, self._pixel_size, **self._kwargs_psf_analytic
                 )
                 kernel = np.array(kernel)
@@ -267,7 +273,7 @@ class PSF(object):
             n_super = self._kernel_num_pix * supersampling_factor
             if n_super % 2 == 0:
                 n_super -= 1
-            kernel_point_source_supersampled = self.psf_model.function(
+            kernel_point_source_supersampled = self.psf_model.kernel(
                 n_super,
                 self._pixel_size / supersampling_factor,
                 **self._kwargs_psf_analytic

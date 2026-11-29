@@ -15,10 +15,6 @@ from lenstronomy.LightModel.light_model import LightModel
 from lenstronomy.Workflow.psf_fitting import PsfFitting
 from lenstronomy.Data.imaging_data import ImageData
 from lenstronomy.Data.psf import PSF
-from lenstronomy.Data.psf_analytic_model import (
-    AO_PSF_MODEL,
-    MOFFAT_CORE_HALO_PSF_MODEL_H,
-)
 from lenstronomy.ImSim.MultiBand.single_band_multi_model import SingleBandMultiModel
 import lenstronomy.Util.image_util as image_util
 
@@ -581,7 +577,7 @@ class TestAnalyticPSFFitting(object):
 
         true_psf = PSF(
             psf_type="ANALYTIC",
-            psf_model=AO_PSF_MODEL,
+            psf_model="AO_GAUSSIAN_CORE_HALO",
             kernel_num_pix=num_pix,
             pixel_size=delta_pix,
             kwargs_psf_analytic_init=self.true_kwargs_psf_analytic,
@@ -615,7 +611,7 @@ class TestAnalyticPSFFitting(object):
         }
         self.kwargs_psf_wrong = {
             "psf_type": "ANALYTIC",
-            "psf_model": AO_PSF_MODEL,
+            "psf_model": "AO_GAUSSIAN_CORE_HALO",
             "kernel_num_pix": num_pix,
             "kwargs_psf_analytic_init": self.wrong_kwargs_psf_analytic_init,
         }
@@ -637,7 +633,7 @@ class TestAnalyticPSFFitting(object):
             kwargs_psf_optimizer={"verbose": False},
         )
         assert kwargs_psf_new["psf_type"] == "ANALYTIC"
-        assert kwargs_psf_new["psf_model"] is AO_PSF_MODEL
+        assert kwargs_psf_new["psf_model"] == "AO_GAUSSIAN_CORE_HALO"
         for name, true_value in self.true_kwargs_psf_analytic.items():
             npt.assert_almost_equal(
                 kwargs_psf_new["kwargs_psf_analytic_init"][name], true_value, decimal=1
@@ -674,7 +670,10 @@ class TestMoffatCoreHaloPSFFitting(object):
 
     def setup_method(self):
         np.random.seed(42)
-        self.psf_model = MOFFAT_CORE_HALO_PSF_MODEL_H
+        self.psf_model = "MOFFAT_CORE_HALO"
+        # H-band OSIRIS bounds (see MoffatCoreHalo's docstring), passed explicitly
+        self.kwargs_lower = {"fwhm_core": 0.03, "fwhm_ratio": 0.25, "beta_core": 0.6, "core_frac": 0.0, "beta_halo": 0.25, "e1_halo": -0.6, "e2_halo": -0.6}
+        self.kwargs_upper = {"fwhm_core": 0.07, "fwhm_ratio": 20.0, "beta_core": 12.0, "core_frac": 0.8, "beta_halo": 3.0, "e1_halo": 0.6, "e2_halo": 0.6}
         self.true_kwargs = {
             "fwhm_core": 0.05,
             "fwhm_ratio": 9.0,
@@ -714,12 +713,8 @@ class TestMoffatCoreHaloPSFFitting(object):
             + image_util.add_background(model, sigma_bkg)
         )
         start = {
-            name: 0.5
-            * (
-                self.psf_model.lower_limit_default[name]
-                + self.psf_model.upper_limit_default[name]
-            )
-            for name in self.psf_model.param_names
+            name: 0.5 * (self.kwargs_lower[name] + self.kwargs_upper[name])
+            for name in self.kwargs_lower
         }
         self.kwargs_psf_start = {
             "psf_type": "ANALYTIC",
@@ -741,16 +736,17 @@ class TestMoffatCoreHaloPSFFitting(object):
         kwargs_psf_new, logL_after, _ = self.psf_fitting.update_psf(
             self.kwargs_psf_start,
             {"kwargs_ps": self.kwargs_ps},
-            kwargs_psf_optimizer={"verbose": False},
+            kwargs_psf_optimizer={
+                "verbose": False,
+                "kwargs_lower": self.kwargs_lower,
+                "kwargs_upper": self.kwargs_upper,
+            },
         )
-        assert kwargs_psf_new["psf_model"] is self.psf_model
+        assert kwargs_psf_new["psf_model"] == self.psf_model
         fitted = kwargs_psf_new["kwargs_psf_analytic_init"]
-        for name in self.psf_model.param_names:
-            assert (
-                self.psf_model.lower_limit_default[name]
-                <= fitted[name]
-                <= self.psf_model.upper_limit_default[name]
-            )
+        for name in self.kwargs_lower:
+            assert self.kwargs_lower[name] <= fitted[name] <= self.kwargs_upper[name]
+        assert fitted["beta_halo"] <= fitted["beta_core"]
         kernel = PSF(
             psf_type="ANALYTIC",
             psf_model=self.psf_model,
@@ -763,3 +759,33 @@ class TestMoffatCoreHaloPSFFitting(object):
         # fitted kernel within 5% of the true peak everywhere (3.6% at this seed: a
         # single Powell start lands on an equally good, partly degenerate solution)
         assert np.max(np.abs(kernel - self.true_kernel)) < 0.05 * self.true_kernel.max()
+
+    def test_constraint_violating_start_raises(self):
+        kwargs_psf = copy.deepcopy(self.kwargs_psf_start)
+        kwargs_psf["kwargs_psf_analytic_init"]["beta_halo"] = 3.0
+        kwargs_psf["kwargs_psf_analytic_init"]["beta_core"] = 2.0
+        with pytest.raises(ValueError):
+            self.psf_fitting.update_psf(
+                kwargs_psf,
+                {"kwargs_ps": self.kwargs_ps},
+                kwargs_psf_optimizer={"verbose": False},
+            )
+
+    def test_constraint_penalty(self):
+        # a start on the constraint boundary, with the true beta_halo above every
+        # allowed beta_core: the fit must keep beta_halo <= beta_core
+        kwargs_psf = copy.deepcopy(self.kwargs_psf_start)
+        kwargs_psf["kwargs_psf_analytic_init"]["beta_core"] = 1.0
+        kwargs_psf["kwargs_psf_analytic_init"]["beta_halo"] = 1.0
+        upper = dict(self.kwargs_upper, beta_core=1.1)
+        kwargs_psf_new, _, _ = self.psf_fitting.update_psf(
+            kwargs_psf,
+            {"kwargs_ps": self.kwargs_ps},
+            kwargs_psf_optimizer={
+                "verbose": False,
+                "kwargs_lower": self.kwargs_lower,
+                "kwargs_upper": upper,
+            },
+        )
+        fitted = kwargs_psf_new["kwargs_psf_analytic_init"]
+        assert fitted["beta_halo"] <= fitted["beta_core"] + 1e-6

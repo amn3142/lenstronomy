@@ -19,8 +19,8 @@ The model does not exist in the released versions.
 
 ## The model
 
-`lenstronomy.Util.kernel_util.moffat_core_halo_kernel(num_pix, delta_pix, fwhm_core, fwhm_ratio, beta_core,
-core_frac, beta_halo, e1_halo, e2_halo)`:
+`PSF(psf_type="ANALYTIC", psf_model="MOFFAT_CORE_HALO", ...)` draws the kernel with
+`lenstronomy.Util.kernel_util.moffat_core_halo_kernel`:
 
 ```
 P(r) = core_frac · M(r; fwhm_core, beta_core) + (1 − core_frac) · M(r_q; fwhm_ratio · fwhm_core, beta_halo)
@@ -32,20 +32,33 @@ M(r; F, β) = (1 + r²/α²)^(−β),   α = F / (2 sqrt(2^(1/β) − 1))
 - `core_frac` is the fraction of the light in the core, **not** the Strehl ratio.
 - `fwhm_core` is in arcsec. `fwhm_ratio` is the halo FWHM divided by the core FWHM.
 
-`lenstronomy.Data.psf_analytic_model` provides two `AnalyticPSFModel` instances, each with default fit bounds:
+The model is the class `MoffatCoreHalo` in `lenstronomy/Data/psf_analytic_model.py`. It's registered under the name
+`"MOFFAT_CORE_HALO"`; the earlier Gaussian core-plus-halo model is `"AO_GAUSSIAN_CORE_HALO"`. You can also pass an
+instance, including your own `AnalyticPSFModel`.
 
-| Parameter | `MOFFAT_CORE_HALO_PSF_MODEL_K` | `MOFFAT_CORE_HALO_PSF_MODEL_H` |
-|---|---|---|
-| fwhm_core, arcsec | 0.045–0.10 | 0.030–0.070 |
-| fwhm_ratio | 0.2–20 | 0.25–20 |
-| beta_core | 0.6–12 | 0.6–12 |
-| core_frac | 0–0.98 | 0–0.80 |
-| beta_halo | 0.25–3 | 0.25–3 |
-| e1_halo, e2_halo | ±0.6 | ±0.6 |
+- **Constraint:** `beta_halo <= beta_core`, so that the halo has the shallower wings and the two components can't
+  swap roles. The PSF fit raises a `ValueError` for a start that breaks it, and adds 1e6 × the violation to −logL
+  during the fit.
+- **Default bounds are deliberately broad:**
 
-**These bounds are specific to the simulations they came from:** Keck AO with OSIRIS 0.1″ spaxels, with K-band PSFs
-from a measured J0818 Kp PSF and H-band PSFs scaled from it to a Strehl ratio of about 0.10. They are not general
-defaults. For a new data set, derive bounds as described below and pass them in.
+| Parameter | Default bounds |
+|---|---|
+| fwhm_core, arcsec | 0.01–0.5 |
+| fwhm_ratio | 0.2–30 |
+| beta_core, beta_halo | 0.25–12 |
+| core_frac | 0–1 |
+| e1_halo, e2_halo | ±0.6 |
+
+  Always pass bounds derived for your data, as described below.
+
+**Typical values,** for Keck AO with OSIRIS 0.1″ spaxels, from fits to simulated PSFs:
+- The "wide-halo" solution, found in all H fits: fwhm_core 0.04–0.065″, fwhm_ratio 7–15, beta_core 1.7–3, core_frac
+  0.16–0.29, beta_halo 1.1–1.4.
+- An equally good "narrow-halo" solution, found in all K fits: fwhm_ratio about 1.3, core_frac about 0.11, beta_core
+  about 3.6, beta_halo about 0.7.
+
+The bounds derived for those simulations are in the `MoffatCoreHalo` docstring, written as `kwargs_psf_optimizer`
+dicts. They are a reasonable first guess for OSIRIS in K and H, but derive your own.
 
 ## The procedure
 
@@ -65,15 +78,19 @@ defaults. For a new data set, derive bounds as described below and pass them in.
 ### 2. Set up the PSF
 
 ```python
-from lenstronomy.Data.psf_analytic_model import MOFFAT_CORE_HALO_PSF_MODEL_H as PSF_MODEL
-
 kwargs_psf = {
     "psf_type": "ANALYTIC",
-    "psf_model": PSF_MODEL,
+    "psf_model": "MOFFAT_CORE_HALO",
     "kernel_num_pix": 21,
-    "kwargs_psf_analytic_init": {...},  # start: a fit to a PSF star if you have one, else mid-bounds
+    "kwargs_psf_analytic_init": {...},  # start: a fit to a PSF star if you have one, else mid-bounds;
+                                         # must satisfy beta_halo <= beta_core
 }
+kwargs_psf_optimizer = {"kwargs_lower": {...}, "kwargs_upper": {...}}  # your bounds, all 7 parameters
 ```
+
+The PSF parameters are not part of `kwargs_params`, which holds the [init, sigma, fixed, lower, upper] lists for the
+other model components. The `psf_iteration` step takes its start from `kwargs_psf["kwargs_psf_analytic_init"]` and its
+bounds from `kwargs_psf_optimizer`.
 
 ### 3. Alternate the position and PSF fits
 
@@ -83,9 +100,7 @@ starting PSF it does not. So alternate the two fits for at least 3 rounds and ch
 
 ```python
 positions = [["PSO", {...}], ["SIMPLEX", {"n_iterations": 400}]]
-psf_step = ["psf_iteration", {"num_iter": 1, "kwargs_psf_optimizer": {
-    "kwargs_lower": {...}, "kwargs_upper": {...},   # your bounds, overriding the model's defaults
-}}]
+psf_step = ["psf_iteration", {"num_iter": 1, "kwargs_psf_optimizer": kwargs_psf_optimizer}]
 fit.fit_sequence(positions + 3 * ([psf_step] + positions))
 ```
 
@@ -94,7 +109,8 @@ fit.fit_sequence(positions + 3 * ([psf_step] + positions))
 `psf_iteration` (`PsfFitting.update_psf`) runs **one** bounded Powell fit from the current PSF. The likelihood has
 several local minima, so in each round call `PsfFitting.update_psf` from several starts and keep the best:
 - the current PSF;
-- about 8 or more Latin-hypercube points spread over the bounds.
+- about 8 or more Latin-hypercube points spread over the bounds, with beta_core and beta_halo swapped where a point
+  has beta_halo > beta_core.
 
 Section 3 of the example does exactly this. The MPM simulations used 24 starts in the first round.
 
@@ -114,8 +130,7 @@ The rule used so far: never guess bounds. Derive them from fits of this model to
    equally good solutions (see below).
 3. Profile each parameter: fix it on a grid and refit the others. Each range is where the residual stays at most 2×
    its minimum, widened by one grid step. If every value on the grid passes, use the grid edge.
-4. Pass the resulting ranges as `kwargs_lower` / `kwargs_upper` in `kwargs_psf_optimizer`, or build your own
-   `AnalyticPSFModel` with them.
+4. Pass the resulting ranges as `kwargs_lower` / `kwargs_upper` in `kwargs_psf_optimizer`.
 
 After fitting, check whether any parameter sits on a bound. If one does, the bounds are too tight for these data, or
 the model is missing something.
@@ -137,8 +152,6 @@ the model is missing something.
 
 ## Known limitations
 
-- **halo β < core β is not enforced** in `moffat_core_halo_kernel` or the bounds. The MPM pipeline enforced it with a
-  χ² penalty. If your fits swap the roles of core and halo, add a penalty or reparameterise.
 - **Multiple dithered exposures:** the MPM pipeline fitted one PSF per exposure, with one shared image layout plus a
   (dx, dy) shift per exposure, in a custom script (`fitAlignPSF.py`, not in this repository). lenstronomy's
   multi-band set-up can give each exposure its own ANALYTIC PSF, but tying positions across exposures with free
