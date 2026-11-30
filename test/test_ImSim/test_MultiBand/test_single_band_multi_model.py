@@ -269,3 +269,30 @@ class TestSingleBandMultiModel(object):
 
 if __name__ == "__main__":
     pytest.main()
+
+
+def test_band_offset_applied():
+    """A SingleBandMultiModel for band i applies kwargs_offsets[i] (not band 0's)."""
+    import copy
+
+    kwargs_data = simulation_util.data_configure_simple(40, 0.1, 1000.0, 0.01)
+    kwargs_psf = {"psf_type": "GAUSSIAN", "fwhm": 0.1, "pixel_size": 0.1}
+    kwargs_numerics = {"supersampling_factor": 1}
+    multi_band_list = [
+        [copy.deepcopy(kwargs_data), kwargs_psf, kwargs_numerics] for _ in range(2)
+    ]
+    kwargs_model = {"point_source_model_list": ["UNLENSED"]}
+    kwargs_ps = [{"ra_image": [0.0], "dec_image": [0.0], "point_amp": [100.0]}]
+    kwargs_special = {
+        "kwargs_offsets": [{}, {"ra_shift": 0.3, "dec_shift": 0.0, "phi_rot": 0.0}]
+    }
+    peaks = []
+    for band in range(2):
+        model = SingleBandMultiModel(
+            multi_band_list, kwargs_model, band_index=band, linear_solver=False
+        )
+        assert model.image_index == band
+        image = model.image(kwargs_ps=kwargs_ps, kwargs_special=kwargs_special)
+        peaks.append(np.array(np.unravel_index(image.argmax(), image.shape)))
+    # band 1's grid is shifted by 0.3" = 3 pixels in RA, so the source moves 3 pixels
+    npt.assert_equal(np.abs(peaks[1] - peaks[0]), [0, 3])

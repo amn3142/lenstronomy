@@ -102,6 +102,8 @@ class SingleBandMultiModel(ImageLinearFit, ImageModel):
             kwargs_numerics=kwargs_numerics,
             likelihood_mask=likelihood_mask_list[band_index],
             kwargs_pixelbased=kwargs_pixelbased,
+            # so that the band's own entry of kwargs_special["kwargs_offsets"] is applied
+            image_index=band_index,
         )
 
     def image(
