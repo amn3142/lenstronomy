@@ -150,11 +150,56 @@ the model is missing something.
   - In H, the cases with uncertainties of 0.2–0.6% showed a common bias of about 0.3–0.8%, which std/√N doesn't
     capture.
 
+## Several dithered exposures
+
+`examples/fit_moffat_core_halo_psf_multi_exposure.py` fits N exposures of the same target. It uses only standard
+lenstronomy machinery:
+
+| Piece | How |
+|---|---|
+| One PSF per exposure | one `multi_band_list` entry per exposure, each with its own ANALYTIC PSF |
+| One shared layout of image positions | `kwargs_ps`, shared by all exposures |
+| A shift per exposure, exposure 0 the reference | `kwargs_constraints = {"multi_band_offset": True, "num_bands": N, "reference_band": 0}`; the shifts are `kwargs_special["kwargs_offsets"]`, one dict per exposure (`ra_shift`, `dec_shift`, `phi_rot`; fix `phi_rot` = 0 through the fixed list) |
+| Amplitudes and sky solved in each exposure | `"multi_band_type": "multi-linear"` with a `UNIFORM` light profile |
+
+The shift bounds go in `kwargs_params["special"]` as [init, sigma, fixed, lower, upper]. Give the complete lower and
+upper `kwargs_offsets` lists: the defaults (±1″, ±0.5 rad) are only used when no bounds are passed. `num_bands` must
+be in `kwargs_constraints`.
+
+The fit alternates two steps until a round improves the total χ² by less than 10 (at most 6 rounds):
+1. **PSF step:** each exposure's PSF with the positions and shifts fixed, by `PsfFitting.update_psf` from several
+   starts (24 Latin-hypercube starts in round 1, then the previous best plus 4), with the best repeated until χ²
+   improves by less than 0.5.
+2. **Alignment step:** the positions and all the shifts together, with the PSFs fixed:
+   `["SIMPLEX", {"n_iterations": 2000, "method": "Powell", "bounded": True, "n_repeats": 10, "tol": 0.5}]`.
+   `bounded` passes the bounds to the optimizer; `n_repeats` / `tol` repeat the fit from its result until χ²
+   improves by less than `tol`.
+
+This is the same procedure as the MPM script `fitAlignPSF.py`, except that its alignment step was a hand-written
+Powell fit. The shifts here move each exposure's coordinate grid; `fitAlignPSF.py` instead moved the model point
+sources. For unlensed point sources plus a uniform sky the two are equivalent.
+
+Result of the example (4 exposures, 600 s each, a different true PSF in each, starts 0.02″ from the true positions
+and shifts):
+
+| Quantity | Fit | True PSFs, positions and shifts |
+|---|---|---|
+| total χ² (6400 pixels) | 6282.6 | 6304.2 |
+| position error A–D, mas | 0.5–0.6 | – |
+| shift error, exposures 1–3, mas | 0.4–0.7 | – |
+| B/A, C/A, D/A flux-ratio error, (recovered − true)/true, % | 0.10, 0.24, 0.45 | 0.11, 0.22, 0.43 |
+| flux-ratio uncertainty, std/√4, % | 0.39, 0.24, 0.21 | 0.38, 0.24, 0.23 |
+
+The fitted light within 0.05″ / 0.1″ / 0.2″ matches the true PSF to within 0.001 in each exposure. The run stopped at
+the 6-round limit, with the last round still gaining 15 in χ², already below the χ² of the true model.
+
+Note: this needs `SingleBandMultiModel` to apply each exposure's own offset, which upstream lenstronomy did not do
+before commit e792d3ff on this branch (every single-exposure model used exposure 0's offset, i.e. none, so the PSF
+fit ignored the shifts).
+
 ## Known limitations
 
-- **Multiple dithered exposures:** the MPM pipeline fitted one PSF per exposure, with one shared image layout plus a
-  (dx, dy) shift per exposure, in a custom script (`fitAlignPSF.py`, not in this repository). lenstronomy's
-  multi-band set-up can give each exposure its own ANALYTIC PSF, but tying positions across exposures with free
-  shifts is not built in here. For one image, or a stacked image, the example is complete.
 - **Speed:** a 7-parameter Powell fit with a 9× super-sampled kernel takes a few seconds per start on a 40 × 40 image.
-  With 9 starts and 3 rounds, expect a few minutes per image.
+  With 9 starts and 3 rounds, expect a few minutes per image; the 4-exposure example takes about 17 minutes.
+- **Run from another directory:** if Python picks up a different lenstronomy, set
+  `PYTHONPATH=/path/to/lenstronomy_aopsf`.
