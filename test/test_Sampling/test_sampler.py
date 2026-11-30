@@ -2,6 +2,7 @@ __author__ = "sibirrer"
 
 import pytest
 import numpy as np
+import numpy.testing as npt
 import os
 import lenstronomy.Util.simulation_util as sim_util
 from lenstronomy.ImSim.image_model import ImageModel
@@ -341,3 +342,62 @@ def test_pool_and_logl_serial(monkeypatch):
 
 if __name__ == "__main__":
     pytest.main()
+
+
+class _QuadraticChain(object):
+    """Stub likelihood: chi^2 = sum(((x - x0) / s)^2), with box bounds; used to test the
+    bounded and repeat options of Sampler.simplex."""
+
+    class _Param(object):
+        @staticmethod
+        def args2kwargs(args, bijective=False):
+            return {}
+
+    def __init__(self, x0, lower, upper):
+        self.x0 = np.array(x0, dtype=float)
+        self.param_limits = (np.array(lower, dtype=float), np.array(upper, dtype=float))
+        self.param = self._Param()
+        self.n_calls = 0
+
+    def negativelogL(self, x):
+        self.n_calls += 1
+        return 0.5 * np.sum((np.array(x) - self.x0) ** 2 / np.array([1.0, 0.01]) ** 2)
+
+    def logL(self, x):
+        return -self.negativelogL(x)
+
+    @staticmethod
+    def effective_num_data_points(**kwargs):
+        return 1
+
+
+class TestSimplexOptions(object):
+    def test_bounded(self):
+        # minimum at (3, 0.5) lies outside the box [-1, 1]^2
+        for method in ["Powell", "Nelder-Mead"]:
+            chain = _QuadraticChain([3.0, 0.5], [-1, -1], [1, 1])
+            x = Sampler(likelihood_class=chain).simplex(
+                [5.0, 0.0], 1000, method, bounded=True
+            )
+            assert np.all(x >= -1) and np.all(x <= 1)
+            npt.assert_almost_equal(x, [1.0, 0.5], decimal=3)
+            # unbounded, the optimizer goes to the minimum outside the box
+            x = Sampler(likelihood_class=chain).simplex([5.0, 0.0], 1000, method)
+            npt.assert_almost_equal(x, [3.0, 0.5], decimal=3)
+
+    def test_repeats(self):
+        # with very few iterations one run does not converge; repeats continue from it
+        chain = _QuadraticChain([3.0, 0.5], [-10, -10], [10, 10])
+        sampler = Sampler(likelihood_class=chain)
+        x1 = sampler.simplex([5.0, 0.0], 5, "Nelder-Mead")
+        x5 = sampler.simplex([5.0, 0.0], 5, "Nelder-Mead", n_repeats=50, tol=1e-8)
+        assert chain.negativelogL(x5) < chain.negativelogL(x1)
+        # the repeats stop early once the gain is below tol
+        chain.n_calls = 0
+        sampler.simplex([3.0, 0.5], 1000, "Powell", n_repeats=50, tol=0.5)
+        n_one = chain.n_calls
+        chain.n_calls = 0
+        sampler.simplex([3.0, 0.5], 1000, "Powell", n_repeats=1)
+        assert n_one == chain.n_calls
+        with pytest.raises(ValueError):
+            sampler.simplex([0.0, 0.0], 10, "Powell", n_repeats=0)

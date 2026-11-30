@@ -53,36 +53,79 @@ class Sampler(object):
         pool = choose_pool(mpi=mpi, processes=threadCount, **kwargs)
         return pool, self.chain.logL
 
-    def simplex(self, init_pos, n_iterations, method, print_key="SIMPLEX"):
+    def simplex(
+        self,
+        init_pos,
+        n_iterations,
+        method,
+        print_key="SIMPLEX",
+        bounded=False,
+        n_repeats=1,
+        tol=0.5,
+    ):
         """
 
         :param init_pos: starting point for the optimization
         :param n_iterations: maximum number of iterations
         :param method: the optimization method, default is 'Nelder-Mead'
+        :param print_key: string, label printed with the timing
+        :param bounded: bool, if True, the parameter bounds (lower and upper limits of
+            the likelihood class) are passed to scipy.optimize.minimize and the start is
+            clipped into them, so the optimizer never steps outside the bounds. If
+            False (default), the bounds only enter through the likelihood penalty for
+            leaving them. The method must then support bounds (e.g. 'Nelder-Mead',
+            'Powell', 'L-BFGS-B', 'TNC', 'SLSQP', 'trust-constr').
+        :param n_repeats: int >= 1, maximum number of optimizations, each restarted
+            from the previous result; the repeats stop early once one improves chi^2
+            (= -2 log likelihood) by less than tol. Default 1 (a single optimization).
+        :param tol: float, chi^2 improvement below which the repeats stop
         :return: the best fit for the lens model using the optimization routine specified by method
         """
         print("Performing the optimization using algorithm:", method)
         time_start = time.time()
+        if int(n_repeats) < 1:
+            raise ValueError("n_repeats must be >= 1, got %s" % n_repeats)
 
-        result = minimize(
-            self.chain.negativelogL,
-            x0=init_pos,
-            method=method,
-            options={"maxiter": n_iterations, "disp": True},
-        )
-        logL = self.chain.logL(result["x"])
-        kwargs_return = self.chain.param.args2kwargs(result["x"])
+        kwargs_minimize = {}
+        x = np.array(init_pos, dtype=float)
+        if bounded is True:
+            lower, upper = self.chain.param_limits
+            lower, upper = np.array(lower, dtype=float), np.array(upper, dtype=float)
+            x = np.clip(x, lower, upper)
+            kwargs_minimize["bounds"] = list(zip(lower, upper))
+
+        chi2 = 2 * self.chain.negativelogL(x)
+        for i in range(int(n_repeats)):
+            result = minimize(
+                self.chain.negativelogL,
+                x0=x,
+                method=method,
+                options={"maxiter": n_iterations, "disp": True},
+                **kwargs_minimize
+            )
+            chi2_new = 2 * result["fun"]
+            gain = max(chi2 - chi2_new, 0.0)
+            # the first result is always kept (as before these options existed); a
+            # repeat is kept only if it improves chi^2
+            if i == 0 or chi2_new < chi2:
+                x, chi2 = np.array(result["x"], dtype=float), chi2_new
+            if n_repeats > 1:
+                print("%s run %s: chi^2 gain %s" % (print_key, i + 1, gain))
+            if gain < tol:
+                break
+        logL = self.chain.logL(x)
+        kwargs_return = self.chain.param.args2kwargs(x)
         print(
             -logL * 2 / (max(self.chain.effective_num_data_points(**kwargs_return), 1)),
             "reduced X^2 of best position",
         )
         print(logL, "log likelihood")
-        self._print_result(result["x"])
+        self._print_result(x)
         time_end = time.time()
         print(time_end - time_start, "time used for ", print_key)
         print("===================")
 
-        return result["x"]
+        return x
 
     def pso(
         self,

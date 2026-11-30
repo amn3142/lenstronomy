@@ -295,19 +295,36 @@ class FittingSequence(object):
         )
         return likelihood_class
 
-    def simplex(self, n_iterations, method="Nelder-Mead"):
-        """Downhill simplex optimization using the Nelder-Mead algorithm.
+    def simplex(
+        self, n_iterations, method="Nelder-Mead", bounded=False, n_repeats=1, tol=0.5
+    ):
+        """Optimization with scipy.optimize.minimize, by default the Nelder-Mead
+        downhill simplex algorithm.
 
         :param n_iterations: maximum number of iterations to perform
         :param method: the optimization method used, see documentation in
-            scipy.optimize.minimize
+            scipy.optimize.minimize (e.g. 'Nelder-Mead', 'Powell')
+        :param bounded: bool, if True, passes the parameter bounds (kwargs_lower /
+            kwargs_upper of kwargs_params) to scipy.optimize.minimize so the optimizer
+            stays inside them; if False (default) they only enter as a likelihood
+            penalty. The method must support bounds.
+        :param n_repeats: int, maximum number of optimizations, each restarted from the
+            previous result, stopping once one improves chi^2 by less than tol
+        :param tol: float, chi^2 improvement below which the repeats stop
         :return: result of the best fit
         """
         param_class = self.param_class
         kwargs_temp = self._updateManager.parameter_state
         init_pos = param_class.kwargs2args(**kwargs_temp)
         sampler = Sampler(likelihood_class=self.likelihood_class)
-        result = sampler.simplex(init_pos, n_iterations, method)
+        result = sampler.simplex(
+            init_pos,
+            n_iterations,
+            method,
+            bounded=bounded,
+            n_repeats=n_repeats,
+            tol=tol,
+        )
 
         kwargs_result = param_class.args2kwargs(result, bijective=True)
         return kwargs_result
