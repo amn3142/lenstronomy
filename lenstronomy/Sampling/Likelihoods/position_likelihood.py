@@ -98,7 +98,6 @@ class PositionLikelihood(object):
         :param verbose: bool
         :return: log likelihood of the optional likelihoods being computed
         """
-
         logL = 0
         if self._lensModel.cosmology_sampling:
             cosmo = get_astropy_cosmology(
@@ -222,7 +221,6 @@ class PositionLikelihood(object):
         :return: log likelihood of the model predicted image positions given the
             data/measured image positions.
         """
-
         ra_image_list, dec_image_list = self._pointSource.image_position(
             kwargs_ps=kwargs_ps, kwargs_lens=kwargs_lens, original_position=True
         )
@@ -328,12 +326,12 @@ class PositionLikelihood(object):
         return num
 
 
-# Equation (13) in Birrer & Treu 2019
+# Equation (13) in Birrer & Treu 2019, fixed for wrong transposition
 def image2source_covariance(A, Sigma_theta):
     """
     computes error covariance in the source plane
-    A: Hessian lensing matrix
+    A: lensing Jacobian, A_ij = d beta_i / d theta_j
     Sigma_theta: image plane covariance matrix of uncertainties
     """
-    ATSigma = np.matmul(A.T, Sigma_theta)
-    return np.matmul(ATSigma, A)
+    ASigma = np.matmul(A, Sigma_theta)
+    return np.matmul(ASigma, A.T)

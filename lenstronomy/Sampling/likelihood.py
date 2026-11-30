@@ -7,6 +7,7 @@ from lenstronomy.Sampling.Likelihoods.position_likelihood import PositionLikelih
 from lenstronomy.Sampling.Likelihoods.flux_ratio_likelihood import FluxRatioLikelihood
 from lenstronomy.Sampling.Likelihoods.prior_likelihood import PriorLikelihood
 from lenstronomy.Sampling.Likelihoods.kinematic_2D_likelihood import KinLikelihood
+from lenstronomy.ImSim.image2source_mapping import Image2SourceMapping
 import lenstronomy.Util.class_creator as class_creator
 import numpy as np
 
@@ -282,17 +283,22 @@ class Likelihood(object):
         :param kinematic_data: kinematic class for kinematic likelihood
         :return: updated model instances of this class
         """
-
         # TODO: in case lens model or point source models are only applied on partial images, then this current class
         # has ambiguities when it comes to position likelihood, time-delay likelihood and flux ratio likelihood
         (
             lens_model_class,
-            _,
+            source_model_class,
             lens_light_model_class,
             point_source_class,
             _,
         ) = class_creator.create_class_instances(all_models=True, **kwargs_model)
         self.PointSource = point_source_class
+        if kwargs_model.get("distance_ratio_sampling", False):
+            self._image2source_mapping = Image2SourceMapping(
+                lens_model_class, source_model_class
+            )
+        else:
+            self._image2source_mapping = None
 
         if self._time_delay_likelihood is True:
             self.time_delay_likelihood = TimeDelayLikelihood(
@@ -351,7 +357,7 @@ class Likelihood(object):
                 args, self._lower_limit, self._upper_limit, verbose=verbose
             )
             if bound_hit is True:
-                return -(10**18)
+                return -(10**18) - penalty
         # extract parameters
         kwargs_return = self.param.args2kwargs(args)
         return self.log_likelihood(kwargs_return, verbose=verbose)
@@ -443,21 +449,28 @@ class Likelihood(object):
 
     @staticmethod
     def check_bounds(args, lowerLimit, upperLimit, verbose=False):
-        """Checks whether the parameter vector has left its bound, if so, adds a big
-        number."""
+        """Checks whether the parameter vector has left its bounds.
+
+        If so, returns a penalty that grows with the (bound-range-normalized) distance
+        past the violated bound(s), summed over all violated parameters.
+        """
+        args = np.atleast_1d(args)
         penalty = 0.0
         bound_hit = False
-        args = np.atleast_1d(args)
         for i in range(0, len(args)):
-            if args[i] < lowerLimit[i] or args[i] > upperLimit[i]:
-                penalty = 10.0**5
+            range_i = (upperLimit[i] - lowerLimit[i]) * 1e-2
+
+            if args[i] < lowerLimit[i]:
+                penalty += ((lowerLimit[i] - args[i]) / range_i) ** 2
                 bound_hit = True
-                if verbose is True:
-                    print(
-                        "parameter %s with value %s hit the bounds [%s, %s] "
-                        % (i, args[i], lowerLimit[i], upperLimit[i])
-                    )
-                return penalty, bound_hit
+            elif args[i] > upperLimit[i]:
+                penalty += ((args[i] - upperLimit[i]) / range_i) ** 2
+                bound_hit = True
+            if bound_hit is True and verbose is True:
+                print(
+                    "parameter %s with value %s hit the bounds [%s, %s] "
+                    % (i, args[i], lowerLimit[i], upperLimit[i])
+                )
         return penalty, bound_hit
 
     @property
@@ -573,4 +586,6 @@ class Likelihood(object):
                 kinematic_data=self.kinematic_data,
                 kwargs_tracer=self._kwargs_tracer,
             )
+        if self._image2source_mapping is not None:
+            self._image2source_mapping.update_distances(kwargs_special)
         # TODO remove redundancies with Param() calls updates

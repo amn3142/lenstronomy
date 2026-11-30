@@ -362,6 +362,17 @@ class TestFittingSequence(object):
         assert kwargs_set["kwargs_source"][0]["n_sersic"] == 2.993
         assert kwargs_set["kwargs_ps"][0]["ra_source"] == 0.007
 
+        # test `set_amplitudes` fitting sequence
+        # amplitudes were initialized at 1.0
+        assert kwargs_set["kwargs_source"][0]["amp"] == 1.0
+        assert kwargs_set["kwargs_lens_light"][0]["amp"] == 1.0
+        # Updates all amplitudes to values obtained from linear solver
+        fitting_list = [["set_amplitudes", {}]]
+        fittingSequence.fit_sequence(fitting_list)
+        kwargs_set = fittingSequence._updateManager.parameter_state
+        assert kwargs_set["kwargs_source"][0]["amp"] != 1.0
+        assert kwargs_set["kwargs_lens_light"][0]["amp"] != 1.0
+
         from unittest import TestCase
 
         t = TestCase()
@@ -858,6 +869,7 @@ class TestFittingSequence(object):
         kwargs_mcmc = {"sigma_scale": 1, "n_burn": 1, "n_run": 1, "n_walkers": 10}
         fitting_list.append(["emcee", kwargs_mcmc])
         kwargs_mcmc["re_use_samples"] = True
+        kwargs_mcmc["flatten_chains"] = True
         kwargs_mcmc["init_samples"] = np.array(
             [[np.random.normal(1, 0.001)] for i in range(100)]
         )
@@ -898,6 +910,52 @@ class TestFittingSequence(object):
         kwargs_result = fittingSequence.best_fit(bijective=False)
         npt.assert_almost_equal(
             kwargs_result["kwargs_lens"][0]["theta_E"], 1, decimal=2
+        )
+
+    def test_best_fit_from_samples(self):
+        fittingSequence = FittingSequence(
+            self.kwargs_data_joint,
+            self.kwargs_model,
+            self.kwargs_constraints,
+            self.kwargs_likelihood,
+            self.kwargs_params,
+        )
+        param_class = fittingSequence.param_class
+        args_ref = np.array(
+            param_class.kwargs2args(
+                kwargs_lens=self.kwargs_lens,
+                kwargs_source=self.kwargs_source,
+                kwargs_lens_light=self.kwargs_lens_light,
+                kwargs_ps=self.kwargs_ps,
+            )
+        )
+        n_dim = len(args_ref)
+        rng = np.random.RandomState(42)
+
+        # Case 1: Flattened
+        # samples (n_samples, n_dim), logl (n_samples,)
+        samples = args_ref + 0.001 * rng.randn(20, n_dim)
+        logl = -rng.uniform(1, 10, size=20)
+        samples[7] = args_ref  # set maximum index to args_ref value
+        logl[7] = 0.0  # unambiguous maximum
+        kwargs_result = fittingSequence.best_fit_from_samples(samples, logl)
+        npt.assert_almost_equal(
+            kwargs_result["kwargs_lens"][0]["theta_E"],
+            self.kwargs_lens[0]["theta_E"],
+            decimal=6,
+        )
+
+        # Case 2: Unflattened
+        # samples (n_steps, n_walkers, n_dim), logl (n_steps, n_walkers)
+        samples = args_ref + 0.001 * rng.randn(5, 6, n_dim)
+        logl = -rng.uniform(1, 10, size=(5, 6))
+        samples[3, 4] = args_ref  # set maximum index to args_ref value
+        logl[3, 4] = 0.0  # unambiguous maximum
+        kwargs_result = fittingSequence.best_fit_from_samples(samples, logl)
+        npt.assert_almost_equal(
+            kwargs_result["kwargs_lens"][0]["theta_E"],
+            self.kwargs_lens[0]["theta_E"],
+            decimal=6,
         )
 
 

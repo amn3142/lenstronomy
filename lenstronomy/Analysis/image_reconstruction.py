@@ -199,7 +199,6 @@ class ModelBand(object):
          of ``param`` is extracted and added to ``kwargs_special['bkg_amp']``, alongside the other linear
          amplitudes solved for this band (available through the ``kwargs_model`` property).
         """
-
         self._bandmodel = SingleBandMultiModel(
             multi_band_list,
             kwargs_model,

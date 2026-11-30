@@ -3,7 +3,7 @@ __author__ = "sibirrer"
 __all__ = ["SpecialParam"]
 
 import numpy as np
-from .param_group import ModelParamGroup, SingleParam, ArrayParam
+from .param_group import ModelParamGroup, SingleParam, ArrayParam, MultiBandOffsetParam
 import warnings
 
 # ==================================== #
@@ -148,11 +148,11 @@ class GeneralScalingParam(ArrayParam):
 class DistanceRatioBetaFactors(SingleParam):
     """Factors of distance ratio betas.
 
-    If there are P lens planes, then there are comb(P, 2) factor_beta parameters. The
-    parameter to be defined by the user are "factor_beta_1_2", "factor_beta_1_3",
-    "factor_beta_2_3", ...,". For further definitions of factor_beta parameters, see
-    the documentation of `lesnstronomy.ImSim.multiplane_organizer.MultiplaneOrganizer()`
-    class.
+    If there are P lens planes, then there are P - 1 factor_beta parameters, one per pair
+    of consecutive planes: "factor_beta_1_2", "factor_beta_2_3", ...,
+    "factor_beta_(P-1)_P". The distance ratios of non-consecutive planes are set by
+    these. For further definitions of factor_beta parameters, see the documentation of
+    `lenstronomy.ImSim.multiplane_organizer.MultiPlaneOrganizer()` class.
     """
 
     def __init__(self, on, num_lens_plane: int):
@@ -170,12 +170,11 @@ class DistanceRatioBetaFactors(SingleParam):
         if not self.on:
             return
 
-        for j in range(self.num_lens_plane):
-            for i in range(j):
-                param_name = f"factor_beta_{i+1}_{j+1}"
-                self.param_names[param_name] = 1
-                self._kwargs_lower[param_name] = 0
-                self._kwargs_upper[param_name] = 1000
+        for j in range(1, self.num_lens_plane):
+            param_name = f"factor_beta_{j}_{j+1}"
+            self.param_names[param_name] = 1
+            self._kwargs_lower[param_name] = 0
+            self._kwargs_upper[param_name] = 1000
 
 
 class CosmologyParam(SingleParam):
@@ -266,6 +265,9 @@ class SpecialParam(object):
         num_lens_planes=1,
         cosmology_sampling=False,
         cosmology_model="FlatLambdaCDM",
+        multi_band_offset=False,
+        num_bands=1,
+        reference_band=0,
     ):
         """
 
@@ -295,7 +297,6 @@ class SpecialParam(object):
         :param cosmological_param_sampling: bool, if True, samples cosmological parameters
         :param cosmology_model: str, name of the cosmology model to be used
         """
-
         if cosmology_sampling or distance_ratio_sampling:
             if Ddt_sampling:
                 warnings.warn(
@@ -353,6 +354,9 @@ class SpecialParam(object):
         self._tau0 = Tau0ListParam(num_tau0)
         self._z_sampling = ZSamplingParam(num_z_sampling)
         self._source_grid_offset = SourceGridOffsetParam(source_grid_offset)
+        self._multiband_offset = MultiBandOffsetParam(
+            multi_band_offset, num_bands, reference_band
+        )
 
         if kwargs_fixed is None:
             kwargs_fixed = {}
@@ -429,4 +433,5 @@ class SpecialParam(object):
             self._source_grid_offset,
             self._distance_ratio_sampling,
             self._cosmology_param_sampling,
+            self._multiband_offset,
         ]

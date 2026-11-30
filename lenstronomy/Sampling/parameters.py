@@ -159,6 +159,9 @@ class Param(object):
         cosmology_sampling=False,
         solver_param_module=None,
         _jax=False,
+        multi_band_offset=False,
+        num_bands=1,
+        reference_band=0,
     ):
         """
 
@@ -240,6 +243,9 @@ class Param(object):
         :param solver_param_module: a class that performs conversions update_kwargs, extract_array, and add_fixed_lens
          for the Solver4Point class with the solver_type = 'CUSTOM' option
         :param _jax: bool, flag that is set to True whenever this class is called from JAXtronomy
+        :param multi_band_offset: whether to sample multi-band astrometric offsets
+        :param num_bands: number of bands for multi-band offset sampling
+        :param reference_band: index of the reference band
         """
 
         self._lens_model_list = kwargs_model.get("lens_model_list", [])
@@ -282,11 +288,16 @@ class Param(object):
             source_redshift_sampling_indexes,
         )
 
-        # check how many lens planes
+        # planes as in MultiPlaneOrganizer: lens and source planes except the last one
         if self._lens_redshift_list is None:
             num_lens_planes = 0
         else:
-            num_lens_planes = len(list(set(self._lens_redshift_list)))
+            source_redshift_list = self._source_redshift_list
+            if source_redshift_list is None:
+                source_redshift_list = [kwargs_model.get("z_source", None)]
+            planes = set(self._lens_redshift_list) | set(source_redshift_list)
+            planes.discard(None)
+            num_lens_planes = len(planes) - 1
 
         # Required for JAXtronomy to initialize Image2SourceMapping class with JAXtronomy profiles
         if _jax:
@@ -520,6 +531,9 @@ class Param(object):
             num_z_sampling=num_z_sampling,
             source_grid_offset=source_grid_offset,
             kinematic_sampling=kinematic_sampling,
+            multi_band_offset=multi_band_offset,
+            num_bands=num_bands,
+            reference_band=reference_band,
         )
         self.tracer_source_params = LightParam(
             self._tracer_source_model_list,
@@ -584,6 +598,9 @@ class Param(object):
         kwargs_extinction, i = self.extinction_params.get_params(args, i)
         kwargs_tracer_source, i = self.tracer_source_params.get_params(args, i)
         self._update_lens_model(kwargs_special)
+        # load the distances of this sample into the lens model before the solver below
+        # uses it (otherwise it keeps the distances of the previous call)
+        self._image2SourceMapping.update_distances(kwargs_special)
         # update lens_light joint parameters
         kwargs_lens_light = self._update_lens_light_joint_with_point_source(
             kwargs_lens_light, kwargs_ps
@@ -1032,7 +1049,6 @@ class Param(object):
 
         :return: list of fixed keyword arguments
         """
-
         return (
             self.lens_params.kwargs_fixed,
             self.source_params.kwargs_fixed,

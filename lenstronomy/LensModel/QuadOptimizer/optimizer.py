@@ -16,8 +16,10 @@ __all__ = ["Optimizer"]
 
 
 class Optimizer(object):
-    """Class which executes the optimization routines. Currently implemented as a
-    particle swarm optimization followed by a downhill simplex routine.
+    """Class which executes the optimization routines.
+
+    Currently implemented as a particle swarm optimization followed by a downhill
+    simplex routine.
 
     Particle swarm optimizer is modified from the CosmoHammer particle swarm routine
     with different convergence criteria implemented.
@@ -208,7 +210,6 @@ class Optimizer(object):
         :param tol_simplex_func: tolerance for the downhill simplex optimization
         :param simplex_n_iterations: number of iterations per dimension for the downhill simplex optimization
         """
-
         fast_rayshooting = MultiplaneFast(
             x_image,
             y_image,
@@ -251,6 +252,7 @@ class Optimizer(object):
         threadCount=1,
         seed=None,
         minimize_method="Nelder-Mead",
+        kwargs_pool=None,
     ):
         """
 
@@ -260,13 +262,18 @@ class Optimizer(object):
         :param threadCount: integer; number of threads in multi-threading mode
         :param seed: sets a random seed for reproducibility
         :param minimize_method:  optimization algorithm to be used by scipy.optimize.minimize
+        :param kwargs_pool: dictionary for choose_pool() definition to have access to more features of the MPI
+         or Multithreading pool.
+        :type kwargs_pool: None or dict
         :return: keyword arguments that map (x_image, y_image) to the same source coordinate (source_x, source_y)
         """
         if seed is not None:
             np.random.seed(seed)
         if self._particle_swarm:
             if threadCount > 1:
-                pool = choose_pool(mpi=False, processes=threadCount)
+                if kwargs_pool is None:
+                    kwargs_pool = {}
+                pool = choose_pool(mpi=False, processes=threadCount, **kwargs_pool)
             else:
                 pool = None
             kwargs = self._fit_pso(n_particles, n_iterations, pool, verbose)
@@ -289,7 +296,6 @@ class Optimizer(object):
 
     def _fit_pso(self, n_particles, n_iterations, pool, verbose):
         """Executes the PSO."""
-
         low_bounds, high_bounds = self._param_class.bounds(
             self._re_optimize, self._re_optimize_scale
         )

@@ -36,7 +36,8 @@ class FittingSequence(object):
     ):
         """
 
-        :param kwargs_data_joint: keyword argument specifying the data according to Likelihood() class, see documentation of Likelihood() for details
+        :param kwargs_data_joint: keyword argument specifying the data according to Likelihood() class,
+         see documentation of Likelihood() for details
         :param kwargs_model: keyword arguments to describe all model components used in
          class_creator.create_class_instances()
         :param kwargs_constraints: keyword arguments of the Param() class to handle parameter constraints during the
@@ -112,6 +113,9 @@ class FittingSequence(object):
 
             elif fitting_type == "update_settings":
                 self.update_settings(**kwargs)
+
+            elif fitting_type == "set_amplitudes":
+                self.set_amplitudes()
 
             elif fitting_type == "set_param_value":
                 self.set_param_value(**kwargs)
@@ -230,7 +234,6 @@ class FittingSequence(object):
          are inverted. If you do not use those options, there is no effect.
         :return: best fit model of the current state of the FittingSequence class
         """
-
         return self._updateManager.best_fit(bijective=bijective)
 
     def update_state(self, kwargs_update):
@@ -300,7 +303,6 @@ class FittingSequence(object):
             scipy.optimize.minimize
         :return: result of the best fit
         """
-
         param_class = self.param_class
         kwargs_temp = self._updateManager.parameter_state
         init_pos = param_class.kwargs2args(**kwargs_temp)
@@ -324,6 +326,8 @@ class FittingSequence(object):
         progress=True,
         backend_filename=None,
         start_from_backend=False,
+        flatten_chains=True,
+        kwargs_pool=None,
         **kwargs_zeus
     ):
         """MCMC routine.
@@ -331,22 +335,34 @@ class FittingSequence(object):
         :param n_burn: number of burn in iterations (will not be saved)
         :param n_run: number of MCMC iterations that are saved
         :param walkerRatio: ratio of walkers/number of free parameters
-        :param n_walkers: integer, number of walkers of emcee (optional, if set, overwrites the walkerRatio input
-        :param sigma_scale: scaling of the initial parameter spread relative to the width in the initial settings
+        :param n_walkers: integer, number of walkers of emcee (optional, if set,
+            overwrites the walkerRatio input
+        :param sigma_scale: scaling of the initial parameter spread relative to the
+            width in the initial settings
         :param threadCount: number of CPU threads. If MPI option is set, threadCount=1
         :param init_samples: initial sample from where to start the MCMC process
-        :param re_use_samples: bool, if True, re-uses the samples described in init_samples.nOtherwise starts from
-         scratch.
-        :param sampler_type: string, which MCMC sampler to be used. Options are 'emcee' and 'zeus'
+        :param re_use_samples: bool, if True, re-uses the samples described in
+            init_samples.nOtherwise starts from scratch.
+        :param sampler_type: string, which MCMC sampler to be used. Options are 'emcee'
+            and 'zeus'
         :param progress: boolean, if True shows progress bar in EMCEE
-        :param backend_filename: name of the HDF5 file where sampling state is saved (through emcee backend engine)
+        :param backend_filename: name of the HDF5 file where sampling state is saved
+            (through emcee backend engine)
         :type backend_filename: string
-        :param start_from_backend: if True, start from the state saved in `backup_filename`.
-         O therwise, create a new backup file with name `backup_filename` (any already existing file is overwritten!).
+        :param start_from_backend: if True, start from the state saved in
+            `backup_filename`. O therwise, create a new backup file with name
+            `backup_filename` (any already existing file is overwritten!).
         :type start_from_backend: bool
+        :param flatten_chains: If true, flattens MCMC chains to have shape [n_run *
+            n_walkers, ndim]. Otherwise, unflattened MCMC chains will have shape [n_run,
+            n_walkers, ndim]
+        :type flatten_chains: bool
+        :param kwargs_pool: dictionary for choose_pool() definition to have access to
+            more features of the MPI or Multithreading pool.
+        :type kwargs_pool: None or dict
         :param kwargs_zeus: zeus-specific kwargs
-        :return: list of output arguments, e.g. MCMC samples, parameter names, logL distances of all samples specified
-         by the specific sampler used
+        :return: list of output arguments, e.g. MCMC samples, parameter names, logL
+            distances of all samples specified by the specific sampler used
         """
         param_class = self.param_class
         # run PSO
@@ -389,6 +405,7 @@ class FittingSequence(object):
                 progress=progress,
                 initpos=initpos,
                 backend_filename=backend_filename,
+                kwargs_pool=kwargs_pool,
                 **kwargs_zeus
             )
             output = [sampler_type, samples, param_list, dist]
@@ -406,6 +423,7 @@ class FittingSequence(object):
                 initpos=initpos,
                 backend_filename=backend_filename,
                 start_from_backend=start_from_backend,
+                flatten_chains=flatten_chains,
             )
             output = [sampler_type, samples, param_list, dist]
 
@@ -413,7 +431,13 @@ class FittingSequence(object):
         return output
 
     def pso(
-        self, n_particles, n_iterations, sigma_scale=1, print_key="PSO", threadCount=1
+        self,
+        n_particles,
+        n_iterations,
+        sigma_scale=1,
+        print_key="PSO",
+        threadCount=1,
+        kwargs_pool=None,
     ):
         """Particle Swarm Optimization.
 
@@ -423,11 +447,13 @@ class FittingSequence(object):
             width in the initial settings
         :param print_key: string, printed text when executing this routine
         :param threadCount: number of CPU threads. If MPI option is set, threadCount=1
+        :param kwargs_pool: dictionary for choose_pool() definition to have access to
+            more features of the MPI or Multithreading pool.
+        :type kwargs_pool: None or dict
         :return: result of the best fit, the PSO chain of the best fit parameter after
             each iteration [lnlikelihood, parameters, velocities], list of parameters in
             same order as in chain
         """
-
         param_class = self.param_class
         kwargs_temp = self._updateManager.parameter_state
         init_pos = param_class.kwargs2args(**kwargs_temp)
@@ -455,6 +481,7 @@ class FittingSequence(object):
             mpi=self._mpi,
             print_key=print_key,
             verbose=self._verbose,
+            kwargs_pool=kwargs_pool,
         )
         kwargs_result = param_class.args2kwargs(result, bijective=True)
         return kwargs_result, chain, param_list
@@ -710,10 +737,12 @@ class FittingSequence(object):
         scaling_lower_limit=0,
         scaling_upper_limit=1000,
     ):
-        """Calibrates flux_scaling between multiple images. This routine only works in
-        'joint-linear' or 'joint-linear-vary-bg' model when fluxes are meant to be
-        identical for different bands (up to the calibrated flux_scaling and, for
-        'joint-linear-vary-bg', an independently-solved per-band background).
+        """Calibrates flux_scaling between multiple images.
+
+        This routine only works in 'joint-linear' or 'joint-linear-vary-bg' model when
+        fluxes are meant to be identical for different bands (up to the calibrated
+        flux_scaling and, for 'joint-linear-vary-bg', an independently-solved per-band
+        background).
 
         :param n_particles: number of particles in the Particle Swarm Optimization
         :param n_iterations: number of iterations in the optimization process
@@ -775,9 +804,12 @@ class FittingSequence(object):
     ):
         """Updates lenstronomy settings "on the fly".
 
-        :param kwargs_model: kwargs, specified keyword arguments overwrite the existing ones
-        :param kwargs_constraints: kwargs, specified keyword arguments overwrite the existing ones
-        :param kwargs_likelihood: kwargs, specified keyword arguments overwrite the existing ones
+        :param kwargs_model: kwargs, specified keyword arguments overwrite the existing
+            ones
+        :param kwargs_constraints: kwargs, specified keyword arguments overwrite the
+            existing ones
+        :param kwargs_likelihood: kwargs, specified keyword arguments overwrite the
+            existing ones
         :param lens_add_fixed: [[i_model, ['param1', 'param2',...], [...]]
         :param source_add_fixed: [[i_model, ['param1', 'param2',...], [...]]
         :param lens_light_add_fixed: [[i_model, ['param1', 'param2',...], [...]]
@@ -792,13 +824,20 @@ class FittingSequence(object):
         :param special_remove_fixed: ['param1', 'param2',...]
         :param special_remove_fixed: ['param1', 'param2',...]
         :param tracer_source_remove_fixed: [[i_model, ['param1', 'param2',...], [...]]
-        :param change_lens_lower_limit: [[i_model, ['param_name1', 'param_name2', ...], [value1, value2, ...]]]
-        :param change_lens_upper_limit: [[i_model, ['param_name1', 'param_name2', ...], [value1, value2, ...]]]
-        :param change_source_lower_limit: [[i_model, ['param_name1', 'param_name2', ...], [value1, value2, ...]]]
-        :param change_source_upper_limit: [[i_model, [''param_name1', 'param_name2', ...], [value1, value2, ...]]]
-        :param change_sigma_lens: [[i_model, ['param_name1', 'param_name2', ...], [value1, value2, ...]]]
-        :param change_sigma_source: [[i_model, ['param_name1', 'param_name2', ...], [value1, value2, ...]]]
-        :param change_sigma_lens_light: [[i_model, ['param_name1', 'param_name2', ...], [value1, value2, ...]]]
+        :param change_lens_lower_limit: [[i_model, ['param_name1', 'param_name2', ...],
+            [value1, value2, ...]]]
+        :param change_lens_upper_limit: [[i_model, ['param_name1', 'param_name2', ...],
+            [value1, value2, ...]]]
+        :param change_source_lower_limit: [[i_model, ['param_name1', 'param_name2',
+            ...], [value1, value2, ...]]]
+        :param change_source_upper_limit: [[i_model, [''param_name1', 'param_name2',
+            ...], [value1, value2, ...]]]
+        :param change_sigma_lens: [[i_model, ['param_name1', 'param_name2', ...],
+            [value1, value2, ...]]]
+        :param change_sigma_source: [[i_model, ['param_name1', 'param_name2', ...],
+            [value1, value2, ...]]]
+        :param change_sigma_lens_light: [[i_model, ['param_name1', 'param_name2', ...],
+            [value1, value2, ...]]]
         :return: 0, the settings are overwritten for the next fitting step to come
         """
         self._updateManager.update_options(
@@ -831,9 +870,50 @@ class FittingSequence(object):
         )
         return 0
 
-    def set_param_value(self, **kwargs):
-        """Set a parameter to a specific value. `kwargs` are below.
+    def set_amplitudes(self):
+        """Overwrites all current amplitude parameters with values obtained from calling
+        the linear solver on the current parameter state.
 
+        For multi-band fitting, any light models present in multiple bands will have its
+        amplitude parameter set to the result from calling the linear solver on the last
+        band that it is present in.
+        """
+        # Extract kwargs from current parameter state
+        kwargs_temp = self.best_fit()
+
+        kwargs_lens = kwargs_temp["kwargs_lens"]
+        kwargs_source = kwargs_temp["kwargs_source"]
+        kwargs_lens_light = kwargs_temp["kwargs_lens_light"]
+        kwargs_ps = kwargs_temp["kwargs_ps"]
+        kwargs_special = kwargs_temp["kwargs_special"]
+        kwargs_extinction = kwargs_temp["kwargs_extinction"]
+        kwargs_tracer_source = kwargs_temp["kwargs_tracer_source"]
+
+        # Call linear solver to obtain amplitudes; the function update_linear_kwargs
+        # is called inside, which automatically updates all dictionaries
+        im_sim_class = self.likelihood_class.image_likelihood.imSim
+        im_sim_class.image_linear_solve(
+            kwargs_lens,
+            kwargs_source,
+            kwargs_lens_light,
+            kwargs_ps,
+            kwargs_extinction,
+            kwargs_special,
+        )
+        self._updateManager.update_param_state(
+            kwargs_lens,
+            kwargs_source,
+            kwargs_lens_light,
+            kwargs_ps,
+            kwargs_special,
+            kwargs_extinction,
+            kwargs_tracer_source,
+        )
+
+    def set_param_value(self, **kwargs):
+        """Set a parameter to a specific value.
+
+        `kwargs` are below.
         :param lens: [[i_model, ['param1', 'param2',...], [...]]
         :type lens:
         :param source: [[i_model, ['param1', 'param2',...], [...]]
@@ -897,9 +977,14 @@ class FittingSequence(object):
         :param logl: likelihood values for each sample
         :return: kwargs_result in lenstronomy convention
         """
-        # get index of best logL sample
-        best_fit_index = np.argmax(logl)
-        best_fit_sample = samples[best_fit_index, :]
+        samples = np.asarray(samples)
+        logl = np.asarray(logl)
+
+        # get index of best logL sample, in the shape of logl
+        best_fit_index = np.unravel_index(np.argmax(logl), logl.shape)
+        # for flat input this is a 1-tuple (i,), for unflattened a 2-tuple (step, walker);
+        # indexing samples with the tuple returns the n_dim vector in both cases
+        best_fit_sample = samples[best_fit_index]
         best_fit_result = best_fit_sample.tolist()
         # get corresponding kwargs
         kwargs_result = self.param_class.args2kwargs(best_fit_result, bijective=True)

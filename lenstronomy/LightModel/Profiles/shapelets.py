@@ -46,7 +46,7 @@ class Shapelets(object):
 
     param_names = ["amp", "beta", "n1", "n2", "center_x", "center_y"]
     lower_limit_default = {
-        "amp": 0,
+        "amp": -100,
         "beta": 0.01,
         "n1": 0,
         "n2": 0,
@@ -79,7 +79,6 @@ class Shapelets(object):
             for numerical reasons such that the polynomials in the Hermite function do
             not get unstable.
         """
-
         self._interpolation = interpolation
         self._precalc = precalc
         self._stable_cut = stable_cut
@@ -133,7 +132,6 @@ class Shapelets(object):
         :param center_y: center in y
         :return: flux surface brightness at (x, y)
         """
-
         if self._precalc:
             return amp * x[n1] * y[n2]  # / beta
         x_ = x - center_x
@@ -160,7 +158,9 @@ class Shapelets(object):
             return np.interp(x, self.x_grid, self.H_interp[n])
 
     def phi_n(self, n, x):
-        """Constructs the 1-dim basis function (formula (1) in Refregier et al. 2001)
+        """Constructs the 1-dim basis function.
+
+        Formula (1) in Refregier et al. (2001).
 
         :param n: The n'the basis function.
         :type n: int.
@@ -207,8 +207,13 @@ class ShapeletSet(object):
     n_max, such that n1 + n2 <= n_max."""
 
     param_names = ["amp", "n_max", "beta", "center_x", "center_y"]
-    lower_limit_default = {"beta": 0.01, "center_x": -100, "center_y": -100}
-    upper_limit_default = {"beta": 100, "center_x": 100, "center_y": 100}
+    lower_limit_default = {
+        "amp": -100,
+        "beta": 0.01,
+        "center_x": -100,
+        "center_y": -100,
+    }
+    upper_limit_default = {"amp": 100, "beta": 100, "center_x": 100, "center_y": 100}
 
     def __init__(self):
         self.shapelets = Shapelets(precalc=True)
